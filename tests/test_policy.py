@@ -91,7 +91,7 @@ def _keypair():
 
 
 def _studio_zip(folder, name="acme", key=None, laya_spelling=True, **fields):
-    """A zip the way Studio exports one: files in a top-level folder, questions in laya's spelling,
+    """An exported policy zip: files in a top-level folder, questions in laya's spelling,
     a manifest naming the reader and engine, signed when a key is given."""
     files = {n: (folder / n).read_bytes() for n in ("heads.npz", "calibration.json")}
     qs = json.loads((folder / "questions.json").read_bytes())
@@ -177,6 +177,35 @@ def test_a_signed_studio_zip_loads_verified_with_laya_spelled_questions(fitted, 
     assert pol.verified["status"] == "signed"
     assert pol.questions["urgent"]["type"] == "boolean"     # noul read as boolean
     assert pol.decide("billing:77")["answers"]["team"]["choice"] == "billing"
+
+
+def test_a_policy_signed_with_your_own_key_names_that_key_not_embedding_space(fitted, tmp_path):
+    fitted.save(tmp_path / "p")
+    key = _keypair()
+    kid = P.key_id(key[1])
+    zp = tmp_path / "acme-policy.zip"
+    zp.write_bytes(_studio_zip(tmp_path / "p", key=key))
+    pol = vegaml.load_policy(zp, model=FakeVega(_Engine()), trusted={kid: key[1]})
+    assert pol.verified["status"] == "signed"
+    assert kid in pol.verified["signed_by"]
+    assert "Embedding Space" not in pol.verified["signed_by"]
+
+
+def test_the_key_vegaml_ships_is_still_named_embedding_space(fitted, tmp_path, monkeypatch):
+    # Embedding Space's private key never leaves its servers: a key of our own stands in for it
+    fitted.save(tmp_path / "p")
+    key = _keypair()
+    kid = P.key_id(key[1])
+    monkeypatch.setattr(P, "TRUSTED_KEYS", {kid: key[1]})
+    zp = tmp_path / "acme-policy.zip"
+    zp.write_bytes(_studio_zip(tmp_path / "p", key=key))
+    pol = vegaml.load_policy(zp, model=FakeVega(_Engine()))
+    assert pol.verified["signed_by"] == "Embedding Space (key %s)" % kid
+    # and when the caller passes the shipped keys along with its own
+    own = _keypair()
+    trusted = dict(P.TRUSTED_KEYS, **{P.key_id(own[1]): own[1]})
+    pol = vegaml.load_policy(zp, model=FakeVega(_Engine()), trusted=trusted)
+    assert pol.verified["signed_by"] == "Embedding Space (key %s)" % kid
 
 
 def test_a_changed_file_is_refused_by_name(fitted, tmp_path):
